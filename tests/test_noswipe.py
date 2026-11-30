@@ -365,7 +365,7 @@ async def test_bad_time_that_never_gets_better_is_dropped_after_a_few_tries(srv,
 
 # ================================================================ sessions: login, unmapped, caps, quiet hours
 async def test_not_logged_in_reports_needs_you_once_and_swipes_nothing(srv, tmp_path):
-    o, ui, clk = ob(tmp_path), FakeUI(logged_in=False), Clock(ts(2026, 11, 22, 12))
+    o, ui, clk = ob(tmp_path), FakeUI(logged_in=False), Clock(time.time() - 3600)  # relative: the outbox drops events older than 7 days
     res = run(ui, session(), o, clk)
     assert res["outcome"] == "needs_login" and ui.asked == [] and ui.closed == 1
     run(ui, session(job_id="8"), o, clk)                  # next session, same day: same key, still one event

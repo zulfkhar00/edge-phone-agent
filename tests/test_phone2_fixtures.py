@@ -195,3 +195,24 @@ def test_threads_preview_on_real_screens_fills_the_composer_and_never_taps_post_
     assert p.screen == "threads_home"
     assert "Post" not in p.taps and "Don’t save (discard the unfinished post)" in p.taps
     assert not any(t.startswith("Save") for t in p.taps)
+
+
+def test_typed_text_check_ignores_keyboard_auto_capitalisation():
+    caption = ("We added something called Animate. You describe a video in a sentence, it writes the script and animates it. "
+               "28 formats so far, from 3D towns to sort boards. Free to start. cutpress.app")
+    p = DumpPhone("threads_compose_empty", {})
+    real_nodes = p.nodes
+
+    def nodes():
+        ns = real_nodes()
+        for n in ns:
+            if n.get("class") == "android.widget.EditText":
+                n["text"] = p.text.replace("cutpress.app", "Cutpress.app")
+        return ns
+
+    p.nodes = nodes
+    social.type_text(p, T, caption)  # does not raise
+    p.text = ""
+    p.type_text = lambda t: setattr(p, "text", "different words entirely")
+    with pytest.raises(phone.Abort, match="text field shows"):
+        social.type_text(p, T, caption)
