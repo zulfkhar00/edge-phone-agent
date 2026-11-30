@@ -397,7 +397,9 @@ def type_text(p: Phone, spec: Spec, text: str) -> None:
     p.type_text(text)
     time.sleep(1)
     shown = norm((edit_field(spec, p.nodes()) or {}).get("text", ""))
-    if shown != norm(text):
+    # the keyboard auto-capitalises after a sentence end ("Free to start. cutpress.app" -> "Cutpress.app"; seen live on q846):
+    # a case difference is not a typing error
+    if shown.casefold() != norm(text).casefold():
         p.fail(f"the text field shows {shown[:60]!r}, expected {norm(text)[:60]!r}")
 
 
