@@ -190,7 +190,9 @@ def ig_post_comment(p: Phone, v: dict, text: str) -> bool:
 def tt_open(p: Phone, keyword: str) -> None:
     p.d.app_start(PKGS["tiktok"], stop=True)
     ns = p.wait("TikTok home", "Home", "Profile", timeout=30)
-    p.tap_node(p.by_id("k_g", ns) or p.find("Search", ns), "Search")
+    # TikTok ids change per session and a non-clickable "Search" bar also sits under the video: take the clickable top-right icon.
+    top = next((n for n in ns if n["label"] == "Search" and n.get("clickable") == "true" and n["box"][1] < 300 and n["box"][0] > 500), None)
+    p.tap_node(top or p.by_id("k_g", ns) or p.find("Search", ns, clickable=True), "Search")
     time.sleep(2)
     p.type_text(keyword)
     p.adb("shell", "input", "keyevent", "KEYCODE_ENTER")
