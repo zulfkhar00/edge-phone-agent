@@ -18,16 +18,79 @@ Also a tiny CLI for adb_keeper.sh (plain bash cannot read the [[phones]] array):
     python3 phones.py keeper-list [config.toml]       one line per phone: id|usb|hw|wifi
     python3 phones.py wifi <id> [config.toml]         the current Wi-Fi address of one phone
     python3 phones.py set-wifi <id> <ip:5555> [config.toml]
+
+config.toml is read through read_config_text() and written through write_atomic(). On 2 Dec 2026 the keeper's Wi-Fi
+address update (a plain truncate-and-write) was followed 18 s later by a reboot; ext4 left config.toml at 0 bytes and
+the engine and keeper crash-looped for 6 h. Now a write is all-or-nothing, and an empty or unparsable config.toml is
+put back from config.toml.last-good (refreshed on every good read).
 """
 
 from __future__ import annotations
 
+import os
 import re
 import sys
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
+
+
+CONFIG_LAST_GOOD = ".last-good"  # config.toml.last-good: the last config.toml that parsed, refreshed on every good read
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Replace `path` with `text` so a power cut leaves the old file or the new one, never a short or empty one
+    (write_text truncates first; on ext4 a crash a few seconds later can leave 0 bytes)."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    try:
+        fd = os.open(path.parent, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)  # the rename itself must reach the disk too
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def read_config_text(path: Path) -> str:
+    """The text of config.toml. One that is missing, empty or unparsable (a write cut off by a power loss) is put back
+    from config.toml.last-good, and the broken file is kept as config.toml.broken-<time>. A good read refreshes
+    config.toml.last-good. With no usable copy the text comes back as it is and the caller fails as it always did."""
+    good = path.with_name(path.name + CONFIG_LAST_GOOD)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    try:
+        ok = bool(text.strip()) and isinstance(tomllib.loads(text), dict)
+    except tomllib.TOMLDecodeError:
+        ok = False
+    if ok:
+        try:
+            if not good.exists() or good.read_text(encoding="utf-8") != text:
+                write_atomic(good, text)
+        except OSError:
+            pass  # a read-only checkout still runs
+        return text
+    try:
+        backup = good.read_text(encoding="utf-8")
+        tomllib.loads(backup)
+    except (OSError, tomllib.TOMLDecodeError):
+        return text
+    if not backup.strip():
+        return text
+    if path.exists() and path.stat().st_size:
+        path.replace(path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}"))
+    write_atomic(path, backup)
+    print(f"{path.name} was {'unreadable' if text.strip() else 'empty or missing'}: restored it from {good.name}",
+          file=sys.stderr)
+    return backup
 
 LEGACY_ID = "phone-1"
 APPS = {"ig": "instagram", "instagram": "instagram", "tt": "tiktok", "tiktok": "tiktok",
@@ -232,16 +295,19 @@ def _cli(argv: list[str]) -> int:
     cmd = argv[0] if argv else ""
     if cmd == "keeper-list":
         path = Path(argv[1] if len(argv) > 1 else Path(__file__).parent / "config.toml")
-        for p in load_phones(tomllib.loads(path.read_text())):
+        for p in load_phones(tomllib.loads(read_config_text(path))):
             print("|".join([p.id, p.usb, p.hw_serial, p.wifi_serial]))
         return 0
     if cmd == "wifi" and len(argv) >= 2:
         path = Path(argv[2] if len(argv) > 2 else Path(__file__).parent / "config.toml")
-        print(next((p.wifi_serial for p in load_phones(tomllib.loads(path.read_text())) if p.id == argv[1]), ""))
+        print(next((p.wifi_serial for p in load_phones(tomllib.loads(read_config_text(path))) if p.id == argv[1]), ""))
         return 0
     if cmd == "set-wifi" and len(argv) >= 3:
         path = Path(argv[3] if len(argv) > 3 else Path(__file__).parent / "config.toml")
-        path.write_text(set_wifi_serial(path.read_text(), argv[1], argv[2]))
+        text = read_config_text(path)
+        new = set_wifi_serial(text, argv[1], argv[2])
+        if new != text:  # same address: no write at all
+            write_atomic(path, new)
         return 0
     print(__doc__, file=sys.stderr)
     return 2

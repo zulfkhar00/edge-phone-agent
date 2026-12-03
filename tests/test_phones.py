@@ -165,3 +165,44 @@ def test_keeper_cli(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "10.0.0.11:5555"
     assert phones._cli(["set-wifi", "right", "10.0.0.7:5555", str(cfg)]) == 0
     assert load(cfg.read_text())[1].wifi_serial == "10.0.0.7:5555"
+
+
+def test_set_wifi_writes_atomically_and_skips_an_unchanged_address(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(TWO_PHONES)
+    assert phones._cli(["set-wifi", "right", "10.0.0.7:5555", str(cfg)]) == 0
+    assert load(cfg.read_text())[1].wifi_serial == "10.0.0.7:5555"
+    assert not (tmp_path / ".config.toml.tmp").exists()
+    before = cfg.stat().st_mtime_ns
+    assert phones._cli(["set-wifi", "right", "10.0.0.7:5555", str(cfg)]) == 0
+    assert cfg.stat().st_mtime_ns == before  # same address: not rewritten
+
+
+def test_empty_config_comes_back_from_last_good(tmp_path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(TWO_PHONES)
+    assert phones.read_config_text(cfg) == TWO_PHONES  # a good read refreshes the copy
+    assert (tmp_path / "config.toml.last-good").read_text() == TWO_PHONES
+    cfg.write_text("")  # what the power cut on 2 Dec 2026 left behind
+    assert phones._cli(["keeper-list", str(cfg)]) == 0
+    assert cfg.read_text() == TWO_PHONES
+    assert "restored it from config.toml.last-good" in capsys.readouterr().err
+
+
+def test_unparsable_config_is_kept_aside_and_restored(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(TWO_PHONES)
+    phones.read_config_text(cfg)
+    cfg.write_text("[[phones]\nid = ")
+    assert phones.read_config_text(cfg) == TWO_PHONES
+    broken = list(tmp_path.glob("config.toml.broken-*"))
+    assert len(broken) == 1 and broken[0].read_text() == "[[phones]\nid = "
+
+
+def test_without_a_last_good_copy_an_empty_config_still_fails(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("")
+    assert phones.read_config_text(cfg) == ""
+    assert not (tmp_path / "config.toml.last-good").exists()
+    with pytest.raises(ConfigError):
+        phones.load_phones(tomllib.loads(phones.read_config_text(cfg)))

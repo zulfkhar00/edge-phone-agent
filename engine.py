@@ -50,7 +50,7 @@ from scrcpy_bridge import Mirror
 
 ROOT = Path(__file__).parent
 CONFIG = Path(os.environ.get("ENGINE_CONFIG") or ROOT / "config.toml")
-CFG = tomllib.loads(CONFIG.read_text())
+CFG = tomllib.loads(phonecfg.read_config_text(CONFIG))  # empty after a power cut mid-write -> config.toml.last-good
 PHONES = phonecfg.load_phones(CFG)  # raises ConfigError: a bad phone setup must stop the engine, not guess
 phonecfg.apply_quotas(CFG, PHONES)
 PHONE_BY_ID = {p.id: p for p in PHONES}
@@ -62,7 +62,7 @@ DEFAULT_PHONE = PHONES[0]  # what the old single-phone endpoints and legacy jobs
 def wifi_addr(phone: phonecfg.PhoneCfg) -> str:
     """The Wi-Fi adb address (ip:5555), the fallback. Read fresh: adb_keeper.sh rewrites it when the phone moves."""
     try:
-        return next(p.wifi_serial for p in phonecfg.load_phones(tomllib.loads(CONFIG.read_text())) if p.id == phone.id)
+        return next(p.wifi_serial for p in phonecfg.load_phones(tomllib.loads(phonecfg.read_config_text(CONFIG))) if p.id == phone.id)
     except Exception:
         return phone.wifi_serial
 

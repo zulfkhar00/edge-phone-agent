@@ -15,3 +15,6 @@ viewer/
 .engine.lock
 .pytest_cache/
 outliers_state.json
+config.toml.last-good
+config.toml.broken-*
+.config.toml.tmp
