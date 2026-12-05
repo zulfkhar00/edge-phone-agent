@@ -76,13 +76,9 @@ def open_profile_reels(p: Phone) -> None:
     """Profile tab, then the Reels tab of the profile grid (tapped once: a second tap opens a sort menu)."""
     p.wake()
     dismiss_popups(p)
-    tab = p.by_id("profile_tab")
-    if tab is None:  # a sheet may cover the tab bar
-        dismiss_popups(p)
-        time.sleep(1)
-        tab = p.by_id("profile_tab")
-    p.tap_node(tab, "Profile tab")
-    p.wait("profile", "Profile", timeout=20)
+    if p.by_id("profile_tab_layout") is None:  # not on the profile yet: go_profile_tab may already have brought us there
+        go_profile_tab(p, wait_s=40)  # (a sheet or a posting notice may cover the tab bar)
+        p.wait("profile", "Profile", timeout=20)
     tabs = None
     for _ in range(10):  # the grid's tab row renders a moment after the header
         tabs = p.by_id("profile_tab_layout")
@@ -166,6 +162,59 @@ def progress_labels(ns: list[dict]) -> list[str]:
     return [n["label"] for n in ns if re.match(r"(?i)^(sharing|posting|uploading|your reel (is|was|has)|reel shared|shared)\b", n["label"])]
 
 
+# 3 Dec 2026 (phone-2, build 457: a server-side change, the app did not update): after Share, Instagram lands on the Reels
+# feed and shows the upload as a bar at the bottom ("Sharing to Reels… • 34.1%"), then a snackbar "Done posting. Want to
+# send it directly to friends?" with a Send button. Both lie over the tab bar, so the tap on the Profile tab hit the
+# snackbar and the check gave up: 5 of 5 @cutpressapp reels on 3-4 Dec were live but ended "profile tabs not found".
+# Neither is ever tapped (Send shares the reel with people); the flow waits for them and backs out of the feed.
+UPLOAD_OVERLAY = re.compile(r"(?i)^(sharing to reels|done posting|want to send it directly)")
+DONE_POSTING = re.compile(r"(?i)^done posting")
+
+
+def upload_overlays(ns: list[dict]) -> list[dict]:
+    return [n for n in ns if UPLOAD_OVERLAY.match(n["label"])]
+
+
+def covering(ns: list[dict], x: int, y: int) -> list[dict]:
+    """The upload bar, the 'Done posting' snackbar or a Send button lying over the point (x, y)."""
+    return [n for n in ns if (UPLOAD_OVERLAY.match(n["label"]) or n["label"] == "Send")
+            and n["box"][0] <= x <= n["box"][2] and n["box"][1] <= y <= n["box"][3]]
+
+
+def wait_upload_overlay(p: Phone, wait_s: int = 300, linger_s: int = 20) -> bool:
+    """After the share screen closed: wait until the upload bar and the 'Done posting' snackbar are off the tab bar. True when
+    Instagram said 'Done posting'. A snackbar still up after linger_s is left with Back (the Reels feed goes back to Home,
+    which does not show it), at most twice; its Send button is never tapped."""
+    end = time.time() + wait_s
+    seen: set[str] = set()
+    done_at: float | None = None
+    backs = clear = 0
+    while time.time() < end:
+        p.wake()
+        ov = upload_overlays(p.nodes())
+        for n in ov:
+            key = re.sub(r"\s*[•·]?\s*[\d.,]+\s*%", "", n["label"])  # one line per notice, not one per percent
+            if key not in seen:
+                seen.add(key)
+                print(f"  notice: {n['label']}", flush=True)
+        if any(DONE_POSTING.match(n["label"]) for n in ov):
+            done_at = done_at or time.time()
+            if time.time() - done_at >= linger_s and backs < 2:
+                backs += 1
+                print("  the 'Done posting' notice still covers the tab bar: Back (never its Send button)", flush=True)
+                p.d.press("back")
+        if ov:
+            clear = 0
+        else:
+            clear += 1
+            # nothing ever shown (the older flow) or the snackbar came and went: done. After the upload bar alone, look
+            # twice: the snackbar can follow it a moment later.
+            if not seen or done_at is not None or clear >= 2:
+                return done_at is not None
+        time.sleep(2)
+    p.fail(f"the upload bar / 'Done posting' notice still covers the tab bar {wait_s} s after Share (the reel may be live)")
+
+
 def wait_share_done(p: Phone, wait_s: int = 90) -> None:
     """After Share: wait for the share screen to close (the upload then runs in the background). Prints the posting / shared
     notices it sees. Never taps Back on the share screen (that asks about saving a draft)."""
@@ -185,18 +234,27 @@ def wait_share_done(p: Phone, wait_s: int = 90) -> None:
 
 
 def go_profile_tab(p: Phone, wait_s: int = 60) -> None:
-    """Reach the profile tab even when a sheet, the Reels feed or an upload overlay covers the tab bar."""
+    """Reach the profile tab even when a sheet, the Reels feed or an upload overlay covers the tab bar. The tab is never
+    tapped while the upload bar, the 'Done posting' snackbar or its Send button lies over it (the tap would land on them)."""
     end = time.time() + wait_s
     backs = 0
+    backed_for_cover = False
     while time.time() < end:
         p.wake()
         dismiss_popups(p)
         ns = p.nodes()
+        if p.by_id("profile_tab_layout", ns) is not None:  # already on the profile
+            return
         tab = p.by_id("profile_tab", ns) or next((n for n in ns if n["label"] == "Profile" and n.get("clickable") == "true"), None)
         if tab is not None:
-            p.tap_node(tab, "Profile tab")
-            return
-        if not share_screen_open(ns) and backs < 3:  # a full-screen viewer without the tab bar: Back out of it
+            if not covering(ns, *tab["center"]):
+                p.tap_node(tab, "Profile tab")
+                return
+            if not backed_for_cover:  # once: Back leaves the Reels feed for Home; then wait for the notice to go
+                backed_for_cover = True
+                print("  a posting notice covers the Profile tab: Back (never its Send button)", flush=True)
+                p.d.press("back")
+        elif not share_screen_open(ns) and backs < 3:  # a full-screen viewer without the tab bar: Back out of it
             backs += 1
             p.d.press("back")
         time.sleep(2)
@@ -369,6 +427,8 @@ def _upload(p: Phone, remote: str, caption: str, audience: str, delete_after: bo
 
     print("7. confirm it on the profile's Reels tab", flush=True)
     wait_share_done(p)
+    if wait_upload_overlay(p):
+        print("  Instagram says: Done posting", flush=True)
     go_profile_tab(p)
     open_profile_reels(p)
     tile = find_new_reel(p, caption, wait_s=360)
