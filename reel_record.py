@@ -37,21 +37,28 @@ class Recorder:
         self.started = self.tapped = 0.0
 
     def start(self) -> None:
+        # --no-audio-playback: record the phone's sound without also playing it on this machine. --no-window does not
+        # stop local audio playback, the Pi has no audio output, and scrcpy failing to open one ("Could not open audio
+        # device: ALSA ... error 524") ended every recording before it started.
         self.proc = subprocess.Popen(
             ["scrcpy", "-s", self.serial, "--no-window", "--no-control", "--record", str(self.out),
-             "--audio-source=playback", "--time-limit", str(self.seconds), "--max-size", "1600",
+             "--audio-source=playback", "--no-audio-playback", "--time-limit", str(self.seconds), "--max-size", "1600",
              "--video-bit-rate", "3M"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         # scrcpy's INFO lines go to stdout, which is block-buffered into a pipe; stderr is not. The muxer's
         # "[FFmpeg]" warning comes when the file gets its first packets: recording has started.
         end = time.time() + 20
+        error = ""
         for line in self.proc.stderr:
             if "[FFmpeg]" in line or "Recording started" in line:
                 self.started = time.time()
                 return
-            if time.time() > end or "ERROR" in line:
+            if "ERROR" in line:
+                error = line.strip()
+                break
+            if time.time() > end:
                 break
         self.stop()
-        raise RuntimeError("scrcpy did not start recording")
+        raise RuntimeError("scrcpy did not start recording" + (f": {error}" if error else ""))
 
     def mark(self) -> None:
         """Call right after tapping the reel."""
