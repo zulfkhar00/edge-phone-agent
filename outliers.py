@@ -87,9 +87,11 @@ def open_profile(p: Phone, handle: str) -> bool:
         ns = p.nodes()
         if p.find(re.compile(r"isn't available|This account is private|No posts yet"), ns):
             return False
-        title = p.by_id("action_bar_title", ns)
+        # The handle used to be the action bar title; Instagram 456 (Dec 2026) shows it in profile_header_prominent_name,
+        # and some profiles put the full name there instead. Any node that reads exactly the handle counts.
+        named = any(n["label"].lower() == handle.lower() for n in ns)
         reels = next((n for n in ns if n.get("resource-id", "").endswith("profile_tab_icon_view") and n["label"] == "Reels"), None)
-        if title and title["label"].lower() == handle.lower() and reels:
+        if named and reels:
             p.tap_node(reels, "profile Reels tab")
             time.sleep(3)
             return True

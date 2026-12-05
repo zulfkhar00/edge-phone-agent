@@ -35,3 +35,82 @@ def test_loop_length_finds_one_play():
     frames = (play * 4)[: 25 * rr.FPS]  # 25 s of it looping
     assert rr.loop_length(frames) == 7.5
     assert rr.loop_length([bytes(64)] * 100) is None  # a still picture: no loop to see
+
+
+# -- opening a profile (Instagram 456, Dec 2026: the handle moved from the action bar title to the profile header)
+
+def _profile_phone(title_rid: str, handle: str = "submagic.co"):
+    from fake_phone import FakePhone, N
+    screens = {
+        "profile": [N(handle, rid=title_rid), N("www.submagic.co"),
+                    N("Reels", rid="profile_tab_icon_view", go="reels")],
+        "reels": [N("Reels", rid="profile_tab_icon_view")],
+    }
+    return FakePhone(screens, start="profile")
+
+
+def test_open_profile_reads_the_handle_from_the_profile_header(monkeypatch):
+    monkeypatch.setattr(outliers.time, "sleep", lambda s: None)
+    p = _profile_phone("profile_header_prominent_name")
+    assert outliers.open_profile(p, "submagic.co") is True
+    assert p.taps == ["profile Reels tab"]
+
+
+def test_open_profile_still_reads_the_old_action_bar_title(monkeypatch):
+    monkeypatch.setattr(outliers.time, "sleep", lambda s: None)
+    assert outliers.open_profile(_profile_phone("action_bar_title"), "submagic.co") is True
+
+
+def test_open_profile_full_name_in_the_header_and_handle_elsewhere(monkeypatch):
+    from fake_phone import FakePhone, N
+    monkeypatch.setattr(outliers.time, "sleep", lambda s: None)
+    p = FakePhone({"profile": [N("Alex Hormozi", rid="profile_header_prominent_name"), N("hormozi"),
+                               N("Reels", rid="profile_tab_icon_view", go="profile")]}, start="profile")
+    assert outliers.open_profile(p, "hormozi") is True
+
+
+def test_open_profile_wrong_account_or_missing_page(monkeypatch):
+    from fake_phone import FakePhone, N
+    monkeypatch.setattr(outliers.time, "sleep", lambda s: None)
+    assert outliers.open_profile(_profile_phone("profile_header_prominent_name", "someone.else"), "submagic.co") is False
+    gone = FakePhone({"x": [N("Sorry, this page isn't available.")]}, start="x")
+    assert outliers.open_profile(gone, "submagic.co") is False
+
+
+# -- recording: scrcpy must not try to play the sound on the Pi (it has no audio output; that ended every recording)
+
+class _Proc:
+    def __init__(self, args, stderr_lines):
+        self.args = args
+        self.stderr = iter(stderr_lines)
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        pass
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def _recorder(tmp_path, monkeypatch, stderr_lines):
+    import reel_record as rr
+    procs = []
+    monkeypatch.setattr(rr.subprocess, "Popen", lambda args, **k: procs.append(_Proc(args, stderr_lines)) or procs[-1])
+    return rr.Recorder("FAKE", tmp_path / "r.mp4", seconds=5), procs
+
+
+def test_recorder_records_sound_without_playing_it_here(tmp_path, monkeypatch):
+    rec, procs = _recorder(tmp_path, monkeypatch, ["WARN: [FFmpeg] track 1: codec frame size is not set\n"])
+    rec.start()
+    assert rec.started > 0
+    assert "--audio-source=playback" in procs[0].args and "--no-audio-playback" in procs[0].args
+
+
+def test_recorder_start_failure_says_why(tmp_path, monkeypatch):
+    import pytest
+    alsa = "ERROR: Could not open audio device: ALSA: Couldn't open audio device: Unknown error 524\n"
+    rec, _ = _recorder(tmp_path, monkeypatch, [alsa, "WARN: [FFmpeg] track 1: codec frame size is not set\n"])
+    with pytest.raises(RuntimeError, match="did not start recording: ERROR: Could not open audio device"):
+        rec.start()
