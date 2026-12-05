@@ -183,8 +183,8 @@ def covering(ns: list[dict], x: int, y: int) -> list[dict]:
 
 def wait_upload_overlay(p: Phone, wait_s: int = 300, linger_s: int = 20) -> bool:
     """After the share screen closed: wait until the upload bar and the 'Done posting' snackbar are off the tab bar. True when
-    Instagram said 'Done posting'. A snackbar still up after linger_s is left with Back (the Reels feed goes back to Home,
-    which does not show it), at most twice; its Send button is never tapped."""
+    Instagram said 'Done posting'. A snackbar still up after linger_s is left with one Back (the Reels feed goes back to
+    Home, which does not show it; a second Back on Home would close Instagram); its Send button is never tapped."""
     end = time.time() + wait_s
     seen: set[str] = set()
     done_at: float | None = None
@@ -199,7 +199,7 @@ def wait_upload_overlay(p: Phone, wait_s: int = 300, linger_s: int = 20) -> bool
                 print(f"  notice: {n['label']}", flush=True)
         if any(DONE_POSTING.match(n["label"]) for n in ov):
             done_at = done_at or time.time()
-            if time.time() - done_at >= linger_s and backs < 2:
+            if time.time() - done_at >= linger_s and backs < 1:
                 backs += 1
                 print("  the 'Done posting' notice still covers the tab bar: Back (never its Send button)", flush=True)
                 p.d.press("back")
@@ -250,7 +250,7 @@ def go_profile_tab(p: Phone, wait_s: int = 60) -> None:
             if not covering(ns, *tab["center"]):
                 p.tap_node(tab, "Profile tab")
                 return
-            if not backed_for_cover:  # once: Back leaves the Reels feed for Home; then wait for the notice to go
+            if not backed_for_cover and not share_screen_open(ns):  # once: Back leaves the Reels feed for Home, then wait
                 backed_for_cover = True
                 print("  a posting notice covers the Profile tab: Back (never its Send button)", flush=True)
                 p.d.press("back")

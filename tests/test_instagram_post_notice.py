@@ -102,6 +102,14 @@ def test_an_upload_bar_that_never_goes_fails_as_maybe_live():
     assert p.taps == []
 
 
+def test_a_snackbar_that_follows_to_home_gets_one_back_only_then_fails_as_maybe_live():
+    s = screens(home=[*snack(), tab()])        # the notice stays up on Home too: a second Back there would close Instagram
+    p = FakePhone(s, "done", on_back={"done": "home"})
+    with pytest.raises(Abort, match="may be live"):
+        iu.wait_upload_overlay(p, wait_s=120)
+    assert p.d.pressed == ["back"] and p.taps == [] and "hit" not in p.state
+
+
 def test_a_covered_profile_tab_is_never_tapped():
     p = FakePhone(screens(), "done")            # Back does nothing here: the snackbar stays over the tab
     with pytest.raises(Abort, match="could not find Profile tab"):
