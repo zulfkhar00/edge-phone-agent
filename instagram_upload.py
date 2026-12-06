@@ -34,6 +34,15 @@ POPUPS = ("No, thanks", "Not now", "Not Now", "Remind me later")  # dismiss butt
 PROMO_SHEETS = ("Stand out with a verified badge", "Meta One", "Meta Verified")  # paid-upsell sheets: close, never tap
 
 
+def caption_matches(shown: str | None, caption: str) -> bool:
+    """Whether the caption field shows the caption we typed. The keyboard capitalises a word after a sentence end
+    ("how many times? cutpress keeps" -> "? Cutpress keeps", seen live on q1168; Threads had the same on q846), so a
+    case difference is not a typing error, and neither is a run of whitespace. Missing or changed letters still are."""
+    def norm(s: str | None) -> str:
+        return re.sub(r"\s+", " ", s or "").strip().casefold()
+    return shown is not None and norm(shown) == norm(caption)
+
+
 def dismiss_popups(p: Phone) -> None:
     for _ in range(3):
         ns = p.nodes()
@@ -384,8 +393,11 @@ def _upload(p: Phone, remote: str, caption: str, audience: str, delete_after: bo
     if keyboard_open(p):
         p.fail("the keyboard would not close after the caption")
     field = p.by_id("caption_input_text_view")
-    if field is None or field.get("text") != caption:
-        p.fail(f"caption field shows {field and field.get('text')!r}, expected {caption!r}")
+    shown = field.get("text") if field is not None else None
+    if not caption_matches(shown, caption):
+        p.fail(f"caption field shows {shown!r}, expected {caption!r}")
+    if shown != caption:
+        print(f"  note: the keyboard changed the caption's case or spacing: {shown!r}", flush=True)
 
     scroll(p)
     want = AUDIENCE[audience]
